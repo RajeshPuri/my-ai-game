@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#101c30" />
+    <meta name="description" content="A tiny platforming adventure with coyote time, jump buffering, and enemy patrols." />
+    <title>Little Leap — Platformer</title>
+  </head>
+  <body>
+    <main id="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">✦</div>
+          <div>
+            <p class="eyebrow">A tiny platform adventure</p>
+            <h1>Little Leap</h1>
+          </div>
+        </div>
+        <div class="status">Ready to play</div>
+      </header>
+
+      <section class="intro" aria-label="Game introduction">
+        <div>
+          <h2>Find your footing.</h2>
+          <p>Collect the stars, dodge the grumps, and make it to the flag.</p>
+        </div>
+        <div class="tags" aria-label="Game features">
+          <span class="tag">COYOTE TIME</span>
+          <span class="tag">JUMP BUFFER</span>
+          <span class="tag">4 PATROLLERS</span>
+        </div>
+      </section>
+
+      <section class="game-frame" aria-label="Platform game">
+        <div id="game-canvas"></div>
+        <div class="game-footer">
+          <div class="footer-stats">
+            <div class="stat"><span class="footer-label">Goal</span><strong>Reach the flag</strong></div>
+            <div class="stat"><span class="footer-label">Loot</span><strong>✦ +10</strong></div>
+          </div>
+          <div class="controls" aria-label="Keyboard controls">
+            <span><kbd>←</kbd> <kbd>→</kbd> move</span>
+            <span><kbd>SPACE</kbd> jump</span>
+          </div>
+          <button class="restart" type="button" data-restart>↻ Restart</button>
+        </div>
+      </section>
+
+      <nav class="touch-controls" aria-label="Touch controls">
+        <div class="touch-group">
+          <button type="button" data-direction="-1" aria-label="Move left">←</button>
+          <button type="button" data-direction="1" aria-label="Move right">→</button>
+        </div>
+        <button type="button" data-jump aria-label="Jump">JUMP ↑</button>
+      </nav>
+
+      <p class="bottom-note">A LITTLE PATIENCE GOES A LONG WAY. YOU'VE GOT THIS.</p>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
