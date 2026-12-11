@@ -1,344 +1,314 @@
-import Phaser from 'phaser'
+import * as THREE from 'three'
 import './style.css'
+import { createWorld } from './world.js'
+import { createPlayer, updatePlayer } from './humanoid.js'
+import { createVehicle, updateVehicle } from './vehicle.js'
+import { createChaseCamera } from './camera.js'
+import { createInput } from './input.js'
+import { createAiTraffic } from './aiTraffic.js'
+import { createUI } from './ui.js'
 
-const WIDTH = 960
-const HEIGHT = 540
-const WORLD_WIDTH = 3100
-const GROUND_Y = 490
+const mount = document.querySelector('#game-canvas')
+const scene = new THREE.Scene()
+scene.background = new THREE.Color('#c66e91')
+scene.fog = new THREE.Fog('#c98ca3', 150, 360)
 
-class PlatformerScene extends Phaser.Scene {
-  constructor() {
-    super('platformer')
-    this.score = 0
-    this.lives = 3
-    this.lastGroundedAt = -Infinity
-    this.jumpPressedAt = -Infinity
-    this.jumpConsumed = false
-    this.invulnerableUntil = 0
-    this.touchDirection = 0
-    this.touchJump = false
-  }
+const camera = new THREE.PerspectiveCamera(58, 16 / 9, 0.1, 1500)
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75))
+renderer.shadowMap.enabled = true
+renderer.shadowMap.type = THREE.PCFSoftShadowMap
+renderer.outputColorSpace = THREE.SRGBColorSpace
+renderer.toneMapping = THREE.ACESFilmicToneMapping
+renderer.toneMappingExposure = 1.12
+mount.appendChild(renderer.domElement)
 
-  create() {
-    this.score = 0
-    this.lives = 3
-    this.lastGroundedAt = -Infinity
-    this.jumpPressedAt = -Infinity
-    this.jumpConsumed = false
-    this.invulnerableUntil = 0
-    this.createTextures()
-    this.drawBackdrop()
-    this.physics.world.setBounds(0, 0, WORLD_WIDTH, HEIGHT + 140)
-    this.physics.world.gravity.y = 1250
+const skyDome = new THREE.Mesh(
+  new THREE.SphereGeometry(900, 32, 20),
+  new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    toneMapped: false,
+    vertexShader: `
+      varying vec3 skyDirection;
+      void main() {
+        skyDirection = normalize((modelMatrix * vec4(position, 1.0)).xyz);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec3 skyDirection;
+      void main() {
+        float height = normalize(skyDirection).y;
+        float horizon = 1.0 - smoothstep(-0.12, 0.48, height);
+        vec3 upperSky = mix(vec3(0.27, 0.23, 0.53), vec3(0.40, 0.39, 0.68), smoothstep(0.25, 0.9, height));
+        vec3 sunsetBand = mix(vec3(1.0, 0.43, 0.31), vec3(0.86, 0.43, 0.67), smoothstep(-0.1, 0.35, height));
+        vec3 color = mix(upperSky, sunsetBand, horizon);
+        vec3 sunDirection = normalize(vec3(-0.48, 0.16, -0.86));
+        float sunGlow = pow(max(dot(normalize(skyDirection), sunDirection), 0.0), 48.0);
+        color += vec3(0.32, 0.12, 0.07) * sunGlow;
+        gl_FragColor = vec4(color, 1.0);
+      }
+    `,
+  }),
+)
+skyDome.frustumCulled = false
+scene.add(skyDome)
+scene.add(new THREE.HemisphereLight('#dd8bb3', '#42a9aa', 1.9))
+const sun = new THREE.DirectionalLight('#ffc09a', 3.4)
+sun.position.set(-115, 145, -45)
+sun.castShadow = true
+sun.shadow.mapSize.set(2048, 2048)
+sun.shadow.camera.left = -150
+sun.shadow.camera.right = 150
+sun.shadow.camera.top = 150
+sun.shadow.camera.bottom = -150
+sun.shadow.bias = -0.00015
+scene.add(sun)
 
-    this.platforms = this.physics.add.staticGroup()
-    const ledges = [
-      [0, GROUND_Y, 730, 50],
-      [815, 425, 300, 24],
-      [1160, GROUND_Y, 480, 50],
-      [1430, 365, 260, 24],
-      [1715, GROUND_Y, 470, 50],
-      [1900, 410, 180, 22],
-      [2250, GROUND_Y, 850, 50],
-      [420, 360, 170, 22],
-      [665, 300, 145, 22],
-      [1030, 320, 140, 22],
-      [2110, 330, 160, 22],
-    ]
-    ledges.forEach(([x, y, width, height]) => this.addPlatform(x, y, width, height))
+const world = createWorld(scene)
+const player = createPlayer(scene, new THREE.Vector3(-108, 0, -104))
+const vehicles = [
+  createVehicle(scene, new THREE.Vector3(-103, 0, -94), '#fa4e78', 0, 'supercar'),
+  createVehicle(scene, new THREE.Vector3(-54, 0, -108), '#38c4bb', Math.PI / 2, 'convertible'),
+  createVehicle(scene, new THREE.Vector3(0, 0, -108), '#f0d95e', Math.PI / 2, 'classic'),
+  createVehicle(scene, new THREE.Vector3(54, 0, -108), '#a57bed', Math.PI / 2, 'supercar'),
+  createVehicle(scene, new THREE.Vector3(108, 0, -108), '#ef8b67', Math.PI / 2, 'convertible'),
+]
+const chaseCamera = createChaseCamera(camera)
+const input = createInput(renderer.domElement)
+const ui = createUI(mount)
+const traffic = createAiTraffic(scene, world)
 
-    this.player = this.physics.add.sprite(110, 425, 'player')
-    this.player.setSize(25, 38).setOffset(7, 7).setCollideWorldBounds(true)
-    this.player.setMaxVelocity(310, 900)
-    this.physics.add.collider(this.player, this.platforms)
+let activeVehicle = null
+let transition = null
+let cash = 0
+let checkpointIndex = 0
+const checkpointSpots = [
+  new THREE.Vector3(108, 0, -108),
+  new THREE.Vector3(108, 0, -54),
+  new THREE.Vector3(108, 0, 0),
+  new THREE.Vector3(108, 0, 54),
+  new THREE.Vector3(108, 0, 108),
+]
+const checkpoint = new THREE.Group()
+const checkpointRing = new THREE.Mesh(
+  new THREE.TorusGeometry(2.4, 0.24, 8, 28),
+  new THREE.MeshStandardMaterial({ color: '#ff57ce', emissive: '#fa2ac0', emissiveIntensity: 2.5, roughness: 0.28 }),
+)
+checkpointRing.rotation.x = Math.PI / 2
+checkpoint.add(checkpointRing)
+const checkpointCore = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.7, 0.7, 3.8, 8, 1, true),
+  new THREE.MeshBasicMaterial({ color: '#4ff5ea', transparent: true, opacity: 0.16, side: THREE.DoubleSide }),
+)
+checkpointCore.position.y = 1.8
+checkpoint.add(checkpointCore)
+scene.add(checkpoint)
+const setCheckpoint = () => {
+  checkpoint.position.copy(checkpointSpots[checkpointIndex % checkpointSpots.length])
+}
+setCheckpoint()
 
-    this.coins = this.physics.add.staticGroup()
-    ;[
-      [270, 420], [480, 310], [715, 250], [900, 375], [1080, 265],
-      [1280, 420], [1510, 310], [1625, 420], [1960, 355], [2160, 275],
-      [2410, 420], [2600, 420], [2780, 420], [2950, 420],
-    ].forEach(([x, y]) => this.addCoin(x, y))
-    this.physics.add.overlap(this.player, this.coins, this.collectCoin, undefined, this)
+const clock = new THREE.Clock()
+let elapsed = 0
+const forward = new THREE.Vector3()
+const right = new THREE.Vector3()
+const desiredDirection = new THREE.Vector3()
+const vehicleSize = new THREE.Vector3(2.2, 1.5, 4.35)
 
-    this.enemies = this.physics.add.group({ allowGravity: true })
-    ;[
-      { x: 550, min: 455, max: 680, speed: 80 },
-      { x: 1320, min: 1220, max: 1580, speed: 100 },
-      { x: 1990, min: 1840, max: 2140, speed: 95 },
-      { x: 2670, min: 2470, max: 2950, speed: 110 },
-    ].forEach(({ x, min, max, speed }) => {
-      const enemy = this.enemies.create(x, GROUND_Y - 22, 'enemy')
-      enemy.setSize(34, 30).setCollideWorldBounds(true)
-      enemy.setBounce(0)
-      enemy.setVelocityX(speed)
-      enemy.setData({ min, max, speed })
-    })
-    this.physics.add.collider(this.enemies, this.platforms)
-    this.physics.add.overlap(this.player, this.enemies, this.hitEnemy, undefined, this)
-
-    this.addFinishFlag()
-    this.cameras.main.setBounds(0, 0, WORLD_WIDTH, HEIGHT)
-    this.cameras.main.startFollow(this.player, true, 0.08, 0.08)
-    this.cameras.main.setDeadzone(260, 120)
-    this.createHud()
-
-    this.cursors = this.input.keyboard.createCursorKeys()
-    this.keys = this.input.keyboard.addKeys('A,D,W,SPACE,R')
-    this.input.keyboard.on('keydown-SPACE', this.bufferJump, this)
-    this.input.keyboard.on('keydown-W', this.bufferJump, this)
-    this.input.keyboard.on('keydown-UP', this.bufferJump, this)
-    this.events.once('shutdown', () => {
-      this.input.keyboard.off('keydown-SPACE', this.bufferJump, this)
-      this.input.keyboard.off('keydown-W', this.bufferJump, this)
-      this.input.keyboard.off('keydown-UP', this.bufferJump, this)
-    })
-    this.sceneCompleted = false
-    this.gameOver = false
-    this.updateHud()
-  }
-
-  createTextures() {
-    if (this.textures.exists('player')) return
-
-    const g = this.make.graphics({ x: 0, y: 0, add: false })
-
-    g.fillStyle(0x5de0c1).fillRoundedRect(2, 2, 38, 48, 12)
-    g.fillStyle(0x193b50).fillRoundedRect(8, 24, 27, 21, 6)
-    g.fillStyle(0xfff3d0).fillRoundedRect(25, 11, 10, 12, 4)
-    g.fillStyle(0x193b50).fillCircle(31, 16, 2)
-    g.fillStyle(0xedae53).fillRoundedRect(3, 43, 16, 7, 3)
-    g.fillStyle(0xedae53).fillRoundedRect(23, 43, 15, 7, 3)
-    g.generateTexture('player', 42, 52)
-    g.clear()
-
-    g.fillStyle(0xf17c67).fillRoundedRect(2, 4, 38, 34, 12)
-    g.fillStyle(0xffd982).fillCircle(14, 17, 3)
-    g.fillStyle(0xffd982).fillCircle(28, 17, 3)
-    g.fillStyle(0x193b50).fillRoundedRect(8, 32, 27, 7, 3)
-    g.generateTexture('enemy', 42, 42)
-    g.clear()
-
-    g.fillStyle(0xffd166).fillCircle(12, 12, 10)
-    g.lineStyle(3, 0xfff3d0, 1).strokeCircle(12, 12, 7)
-    g.generateTexture('coin', 24, 24)
-    g.clear()
-
-    g.fillStyle(0x28645e).fillRoundedRect(0, 9, 64, 34, 8)
-    g.fillStyle(0x43a18e).fillRect(0, 9, 64, 8)
-    g.fillStyle(0x183f48).fillRect(0, 38, 64, 5)
-    g.generateTexture('platform', 64, 48)
-    g.destroy()
-  }
-
-  drawBackdrop() {
-    this.cameras.main.setBackgroundColor('#172b46')
-    const far = this.add.graphics().setScrollFactor(0.18).setDepth(-10)
-    far.fillStyle(0x263e5a, 1)
-    far.fillPoints([
-      new Phaser.Geom.Point(0, 420), new Phaser.Geom.Point(0, 300),
-      new Phaser.Geom.Point(150, 210), new Phaser.Geom.Point(300, 330),
-      new Phaser.Geom.Point(475, 185), new Phaser.Geom.Point(690, 350),
-      new Phaser.Geom.Point(850, 225), new Phaser.Geom.Point(1100, 400),
-      new Phaser.Geom.Point(1270, 270), new Phaser.Geom.Point(1450, 385),
-      new Phaser.Geom.Point(1620, 245), new Phaser.Geom.Point(1790, 400),
-      new Phaser.Geom.Point(1790, 540), new Phaser.Geom.Point(0, 540),
-    ], true)
-    far.fillStyle(0x31536a, 1)
-    far.fillPoints([
-      new Phaser.Geom.Point(0, 470), new Phaser.Geom.Point(0, 370),
-      new Phaser.Geom.Point(190, 300), new Phaser.Geom.Point(370, 430),
-      new Phaser.Geom.Point(570, 290), new Phaser.Geom.Point(780, 440),
-      new Phaser.Geom.Point(960, 320), new Phaser.Geom.Point(1120, 445),
-      new Phaser.Geom.Point(1320, 340), new Phaser.Geom.Point(1480, 465),
-      new Phaser.Geom.Point(1640, 330), new Phaser.Geom.Point(1790, 455),
-      new Phaser.Geom.Point(1790, 540), new Phaser.Geom.Point(0, 540),
-    ], true)
-    for (let x = 70; x < WIDTH + 180; x += 185) {
-      this.add.circle(x, 92 + ((x / 185) % 2) * 55, 2, 0xffd166, 0.7)
-        .setScrollFactor(0.22).setDepth(-9)
+function resolveVehicleCollision(vehicle, previousPosition, hitProps = true) {
+  const halfWidth = vehicleSize.x * 0.5
+  const halfLength = vehicleSize.z * 0.5
+  const candidates = hitProps ? [...world.buildingColliders, ...world.propColliders] : world.buildingColliders
+  for (const obstacle of candidates) {
+    if (circleBoxOverlap(vehicle.mesh.position.x, vehicle.mesh.position.z, halfWidth, halfLength, vehicle.mesh.rotation.y, obstacle)) {
+      vehicle.mesh.position.copy(previousPosition)
+      vehicle.speed *= obstacle.type === 'prop' ? -0.24 : -0.18
+      vehicle.velocity.multiplyScalar(-0.2)
+      return obstacle.type === 'prop' ? obstacle : null
     }
   }
+  return null
+}
 
-  addPlatform(x, y, width, height) {
-    const platform = this.platforms.create(x + width / 2, y + height / 2, 'platform')
-    platform.setDisplaySize(width, height)
-    platform.refreshBody()
+function circleBoxOverlap(x, z, halfWidth, halfLength, yaw, box) {
+  const dx = x - (box.minX + box.maxX) * 0.5
+  const dz = z - (box.minZ + box.maxZ) * 0.5
+  const c = Math.cos(yaw)
+  const s = Math.sin(yaw)
+  const localX = Math.abs(dx * c - dz * s)
+  const localZ = Math.abs(dx * s + dz * c)
+  return localX < halfWidth + (box.maxX - box.minX) * 0.5
+    && localZ < halfLength + (box.maxZ - box.minZ) * 0.5
+}
+
+function vehiclesOverlap(first, second) {
+  const firstYaw = first.mesh.rotation.y
+  const secondYaw = second.mesh.rotation.y
+  const firstHalfX = Math.abs(Math.cos(firstYaw)) * 1.1 + Math.abs(Math.sin(firstYaw)) * 2.175
+  const firstHalfZ = Math.abs(Math.sin(firstYaw)) * 1.1 + Math.abs(Math.cos(firstYaw)) * 2.175
+  const secondHalfX = Math.abs(Math.cos(secondYaw)) * 1.1 + Math.abs(Math.sin(secondYaw)) * 2.175
+  const secondHalfZ = Math.abs(Math.sin(secondYaw)) * 1.1 + Math.abs(Math.cos(secondYaw)) * 2.175
+  return Math.abs(first.mesh.position.x - second.mesh.position.x) < firstHalfX + secondHalfX
+    && Math.abs(first.mesh.position.z - second.mesh.position.z) < firstHalfZ + secondHalfZ
+}
+
+function enterOrExitVehicle() {
+  if (transition) return
+  if (activeVehicle) {
+    const side = new THREE.Vector3(1.7, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), activeVehicle.mesh.rotation.y)
+    const exitPosition = activeVehicle.mesh.position.clone().add(side)
+    if (world.isPositionBlocked(exitPosition.x, exitPosition.z, 0.7)) return
+    activeVehicle = null
+    player.position.copy(exitPosition)
+    player.velocity.set(0, 0, 0)
+    player.mesh.visible = true
+    player.mesh.scale.setScalar(0)
+    transition = { type: 'exit', elapsed: 0, start: exitPosition.clone(), target: exitPosition }
+    return
   }
-
-  addCoin(x, y) {
-    const coin = this.coins.create(x, y, 'coin')
-    coin.refreshBody()
-    this.tweens.add({
-      targets: coin,
-      y: y - 7,
-      duration: 750 + (x % 4) * 70,
-      yoyo: true,
-      repeat: -1,
-      ease: 'Sine.easeInOut',
-    })
-  }
-
-  addFinishFlag() {
-    const flag = this.add.container(3020, GROUND_Y - 74)
-    flag.add([
-      this.add.rectangle(0, 34, 5, 100, 0xfff3d0),
-      this.add.triangle(27, 3, 0, 0, 52, 16, 0, 32, 0xffd166).setOrigin(0.5),
-      this.add.circle(0, -18, 8, 0xffd166),
-    ])
-    flag.setDepth(2)
-    this.add.rectangle(3020, GROUND_Y - 20, 54, 7, 0xffd166).setDepth(2)
-  }
-
-  createHud() {
-    this.hud = this.add.container(24, 20).setScrollFactor(0).setDepth(20)
-    const panel = this.add.rectangle(0, 0, 260, 62, 0x10233a, 0.86)
-      .setOrigin(0).setStrokeStyle(1, 0x52667c, 0.8)
-    this.scoreText = this.add.text(18, 12, '', {
-      fontFamily: 'monospace', fontSize: '15px', color: '#fff3d0', fontStyle: 'bold',
-    })
-    this.lifeText = this.add.text(18, 36, '', {
-      fontFamily: 'monospace', fontSize: '11px', color: '#83e7cb',
-    })
-    this.hud.add([panel, this.scoreText, this.lifeText])
-    this.message = this.add.text(WIDTH / 2, HEIGHT / 2, '', {
-      fontFamily: 'monospace', fontSize: '24px', color: '#fff3d0',
-      backgroundColor: '#10233a', padding: { x: 22, y: 18 }, align: 'center',
-      lineSpacing: 10,
-    }).setOrigin(0.5).setScrollFactor(0).setDepth(30).setVisible(false)
-    this.progress = this.add.text(WIDTH - 24, 29, 'REACH THE FLAG  →', {
-      fontFamily: 'monospace', fontSize: '11px', color: '#c4d6e0',
-      backgroundColor: '#10233a99', padding: { x: 12, y: 9 },
-    }).setOrigin(1, 0).setScrollFactor(0).setDepth(20)
-  }
-
-  updateHud() {
-    this.scoreText.setText(`✦ ${String(this.score).padStart(4, '0')}`)
-    this.lifeText.setText(`HEARTS  ${'♥ '.repeat(this.lives).trim() || '—'}`)
-  }
-
-  bufferJump() {
-    this.jumpPressedAt = this.time.now
-  }
-
-  update(time) {
-    if (this.gameOver || this.sceneCompleted) {
-      if (Phaser.Input.Keyboard.JustDown(this.keys.R)) this.scene.restart()
-      return
+  let closest = null
+  let distance = 4.2
+  for (const vehicle of vehicles) {
+    const candidateDistance = player.position.distanceTo(vehicle.mesh.position)
+    if (candidateDistance < distance) {
+      closest = vehicle
+      distance = candidateDistance
     }
-
-    const left = this.cursors.left.isDown || this.keys.A.isDown || this.touchDirection < 0
-    const right = this.cursors.right.isDown || this.keys.D.isDown || this.touchDirection > 0
-    const grounded = this.player.body.blocked.down || this.player.body.touching.down
-    if (grounded) {
-      this.lastGroundedAt = time
-      this.jumpConsumed = false
-    }
-
-    if (Phaser.Input.Keyboard.JustDown(this.cursors.space)) this.bufferJump()
-    const jumpBuffered = time - this.jumpPressedAt <= 135
-    const coyoteAvailable = time - this.lastGroundedAt <= 115
-    if (jumpBuffered && coyoteAvailable && !this.jumpConsumed) {
-      this.player.setVelocityY(-510)
-      this.jumpConsumed = true
-      this.jumpPressedAt = -Infinity
-      this.lastGroundedAt = -Infinity
-    }
-
-    const direction = Number(right) - Number(left)
-    this.player.setVelocityX(direction * 245)
-    if (direction !== 0) this.player.setFlipX(direction < 0)
-    this.player.setAlpha(time < this.invulnerableUntil && Math.floor(time / 90) % 2 === 0 ? 0.45 : 1)
-
-    this.enemies.children.iterate((enemy) => {
-      if (!enemy?.active) return
-      const { min, max, speed } = enemy.data.values
-      if (enemy.x <= min) enemy.setVelocityX(speed)
-      if (enemy.x >= max) enemy.setVelocityX(-speed)
-      enemy.setFlipX(enemy.body.velocity.x < 0)
-    })
-
-    if (this.player.y > HEIGHT + 70) this.loseLife()
-    if (this.player.x >= 2990) this.completeLevel()
-    this.progress.setText(`LEVEL 01   ${Math.min(100, Math.floor((this.player.x / 3020) * 100))}%`)
   }
+  if (!closest) return
+  const side = new THREE.Vector3(1.7, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), closest.mesh.rotation.y)
+  const target = closest.mesh.position.clone().add(side)
+  transition = { type: 'enter', elapsed: 0, vehicle: closest, start: player.position.clone(), target }
+}
 
-  collectCoin(_player, coin) {
-    if (!coin.active) return
-    coin.disableBody(true, true)
-    this.score += 10
-    this.updateHud()
+function updateTransition(dt) {
+  if (!transition) return
+  transition.elapsed = Math.min(0.24, transition.elapsed + dt)
+  const progress = transition.elapsed / 0.24
+  if (transition.type === 'enter') {
+    player.position.lerpVectors(transition.start, transition.target, progress)
+    player.mesh.scale.setScalar(1 - progress)
+  } else {
+    player.mesh.scale.setScalar(progress)
   }
-
-  hitEnemy(player, enemy) {
-    if (!enemy.active || this.time.now < this.invulnerableUntil) return
-    const playerBottom = player.body.y + player.body.height
-    if (player.body.velocity.y > 60 && playerBottom - enemy.body.y < 20) {
-      enemy.disableBody(true, true)
-      player.setVelocityY(-365)
-      this.score += 50
-      this.updateHud()
-      return
-    }
-    this.loseLife()
+  player.mesh.position.copy(player.position)
+  if (progress < 1) return
+  if (transition.type === 'enter') {
+    activeVehicle = transition.vehicle
+    player.mesh.visible = false
+  } else {
+    player.mesh.scale.setScalar(1)
   }
+  transition = null
+}
 
-  loseLife() {
-    if (this.time.now < this.invulnerableUntil || this.gameOver) return
-    this.lives -= 1
-    this.updateHud()
-    if (this.lives <= 0) {
-      this.gameOver = true
-      this.player.setVelocity(0, 0)
-      this.message.setText('OUT OF LIVES\nPress R or tap restart').setVisible(true)
-      return
-    }
-    this.invulnerableUntil = this.time.now + 1500
-    this.player.setPosition(Math.max(110, this.player.x - 100), 380)
-    this.player.setVelocity(0, 0)
-    this.lastGroundedAt = -Infinity
-    this.jumpConsumed = false
-  }
-
-  completeLevel() {
-    if (this.sceneCompleted) return
-    this.sceneCompleted = true
-    this.player.setVelocity(0, 0)
-    this.message.setText(`LEVEL CLEAR!\nSCORE  ${this.score}\nPress R or tap restart`).setVisible(true)
+function updateCheckpoint(dt) {
+  checkpoint.rotation.y += dt * 0.75
+  const pulse = 1 + Math.sin(elapsed * 3.2) * 0.08
+  checkpoint.scale.setScalar(pulse)
+  const position = activeVehicle ? activeVehicle.mesh.position : player.position
+  if (position.distanceTo(checkpoint.position) < 3.3) {
+    cash += 250
+    checkpointIndex += 1
+    setCheckpoint()
+    ui.notify('CHECKPOINT CLEARED  +$250')
   }
 }
 
-const game = new Phaser.Game({
-  type: Phaser.AUTO,
-  width: WIDTH,
-  height: HEIGHT,
-  parent: 'game-canvas',
-  backgroundColor: '#172b46',
-  render: { antialias: true, pixelArt: false },
-  scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
-  physics: { default: 'arcade', arcade: { debug: false } },
-  scene: PlatformerScene,
-})
+function update(dt) {
+  elapsed += dt
+  if (input.pressed('KeyE') && !transition) enterOrExitVehicle()
+  updateTransition(dt)
 
-const scene = () => game.scene.getScene('platformer')
-document.querySelectorAll('[data-direction]').forEach((button) => {
-  const direction = Number(button.dataset.direction)
-  const start = (event) => {
-    event.preventDefault()
-    scene().touchDirection = direction
+  if (input.pressed('KeyR')) {
+    transition = null
+    player.mesh.visible = !activeVehicle
+    player.mesh.scale.setScalar(1)
+    if (activeVehicle) {
+      activeVehicle.mesh.position.set(-103, 0, -94)
+      activeVehicle.mesh.rotation.y = 0
+      activeVehicle.speed = 0
+      activeVehicle.velocity.set(0, 0, 0)
+      player.position.set(-108, 0, -104)
+    } else {
+      player.position.set(-108, 0, -104)
+    }
+    player.velocity.set(0, 0, 0)
   }
-  const stop = () => {
-    if (scene().touchDirection === direction) scene().touchDirection = 0
-  }
-  button.addEventListener('pointerdown', start)
-  button.addEventListener('pointerup', stop)
-  button.addEventListener('pointerleave', stop)
-  button.addEventListener('pointercancel', stop)
-})
-const jumpButton = document.querySelector('[data-jump]')
-jumpButton.addEventListener('pointerdown', (event) => {
-  event.preventDefault()
-  scene().bufferJump()
-})
-document.querySelector('[data-restart]').addEventListener('click', () => scene().scene.restart())
 
-window.addEventListener('beforeunload', () => game.destroy(true))
+  if (activeVehicle) {
+    const previousPosition = activeVehicle.mesh.position.clone()
+    updateVehicle(activeVehicle, input, dt)
+    const hit = resolveVehicleCollision(activeVehicle, previousPosition)
+    if (hit) traffic.raiseWanted('property')
+    for (const other of vehicles) {
+      if (other === activeVehicle) continue
+      if (vehiclesOverlap(activeVehicle, other)) {
+        activeVehicle.mesh.position.copy(previousPosition)
+        activeVehicle.speed *= -0.2
+        activeVehicle.velocity.multiplyScalar(-0.2)
+        traffic.raiseWanted('traffic')
+        break
+      }
+    }
+    if (traffic.checkTrafficCollision(activeVehicle, () => traffic.raiseWanted('traffic'), true)) {
+      activeVehicle.mesh.position.copy(previousPosition)
+      activeVehicle.speed *= -0.2
+      activeVehicle.velocity.multiplyScalar(-0.2)
+    }
+    traffic.checkPedestrianHits(activeVehicle, () => traffic.raiseWanted('pedestrian'), true)
+    player.position.copy(activeVehicle.mesh.position)
+  } else if (!transition) {
+    desiredDirection.set(0, 0, 0)
+    forward.set(-Math.sin(chaseCamera.yaw), 0, -Math.cos(chaseCamera.yaw))
+    right.set(-forward.z, 0, forward.x)
+    if (input.down('KeyW') || input.down('ArrowUp')) desiredDirection.add(forward)
+    if (input.down('KeyS') || input.down('ArrowDown')) desiredDirection.sub(forward)
+    if (input.down('KeyD') || input.down('ArrowRight')) desiredDirection.add(right)
+    if (input.down('KeyA') || input.down('ArrowLeft')) desiredDirection.sub(right)
+    updatePlayer(player, desiredDirection, input, dt, world, vehicles)
+    traffic.checkPedestrianHits({ mesh: { position: player.position } }, () => traffic.raiseWanted('pedestrian'))
+    traffic.checkTrafficCollision({ mesh: { position: player.position } }, () => traffic.raiseWanted('traffic'))
+  }
+
+  traffic.update(dt, activeVehicle?.mesh.position ?? player.position)
+  updateCheckpoint(dt)
+  const target = activeVehicle ?? player
+  const speed = activeVehicle ? Math.abs(activeVehicle.speed) : player.velocity.length()
+  chaseCamera.update(target, dt, speed, input)
+  const nearVehicle = !activeVehicle && vehicles.some((vehicle) => player.position.distanceTo(vehicle.mesh.position) < 4.2)
+  ui.update({
+    cash,
+    vehicle: activeVehicle,
+    nearVehicle,
+    wanted: traffic.wanted,
+    escape: traffic.escapeProgress,
+    position: activeVehicle?.mesh.position ?? player.position,
+    checkpoint: checkpoint.position,
+    speed,
+    cameraYaw: chaseCamera.yaw,
+    vehicles: [...vehicles, ...traffic.trafficCars],
+    police: traffic.police,
+  })
+}
+
+function frame() {
+  requestAnimationFrame(frame)
+  const dt = Math.min(clock.getDelta(), 0.05)
+  update(dt)
+  renderer.render(scene, camera)
+}
+
+function resize() {
+  const width = Math.max(1, mount.clientWidth)
+  const height = Math.max(1, mount.clientHeight)
+  renderer.setSize(width, height, false)
+  camera.aspect = width / height
+  camera.updateProjectionMatrix()
+}
+
+window.addEventListener('resize', resize)
+resize()
+frame()

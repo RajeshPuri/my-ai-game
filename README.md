@@ -1,23 +1,26 @@
-# Little Leap
+# Neon Coast
 
-A 2D platformer built with Phaser 4 and Vite. Collect stars, bounce on patrol enemies, and reach the flag while using forgiving jump timing to make each leap.
+A compact, modular 1980s tropical neon open-world prototype built with Three.js and Vite. All geometry and CanvasTextures are generated locally; no external models, images, fonts, or texture URLs are required.
 
 ## Features
 
-- **Coyote time:** jump for up to 115 ms after leaving a platform.
-- **Jump buffering:** press jump up to 135 ms before landing to jump as soon as you touch down.
-- **Enemy patrols:** avoid enemies or stomp them from above for bonus points.
-- **Score and lives:** collect stars for 10 points, stomp enemies for 50, and try to finish with your three lives.
-- **Responsive controls:** keyboard controls on desktop and on-screen controls on touch devices.
-- **Restart and finish states:** restart at any time or replay after winning or running out of lives.
+- Sunset 4x4 oceanfront city with pastel Art Deco hotels, neon trims, palms, beach, boardwalk, road markings, and textured streets.
+- Articulated player and walking pedestrians, on-foot sprint/jump, and smooth enter/exit animations.
+- Five drivable 80s-style sports cars, moving boulevard traffic, and police cruisers with arcade steering, handbrake drift, clearcoat paint, impact bounce, and AABB building/perimeter collisions.
+- Magenta checkpoint beacons award $250; NPC/traffic impacts raise wanted stars and bring police pursuit.
+- Mouse-drag chase camera, speed-reactive FOV, retro HUD, and a live radar minimap.
 
 ## Controls
 
-| Action | Keyboard | Touch |
-| --- | --- | --- |
-| Move | Left/Right arrows or A/D | Left and right buttons |
-| Jump | Space, Up arrow, or W | Jump button |
-| Restart after game over or win | R | Restart button |
+| Action | Control |
+| --- | --- |
+| Move / drive | WASD or arrow keys |
+| Sprint | Shift |
+| Jump | Space |
+| Enter / exit a nearby vehicle | E |
+| Reset to the starting area | R |
+| Orbit camera | Drag the mouse over the game |
+| Handbrake drift while driving | Hold Space |
 
 ## Run locally
 
@@ -27,8 +30,6 @@ Requires Node.js and npm.
 npm install
 npm run dev -- --host
 ```
-
-Vite prints a local URL when the development server starts.
 
 ## Production build
 
